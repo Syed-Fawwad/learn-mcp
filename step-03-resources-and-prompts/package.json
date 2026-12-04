@@ -1,0 +1,23 @@
+{
+  "name": "step-03-resources-and-prompts",
+  "version": "1.0.0",
+  "description": "> 🚧 **Under development.** This step is being written. The plan below shows what it will cover, and the code and instructions are coming soon.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.170.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "agents": "^0.34.1",
+    "zod": "^4.6.7"
+  }
+}
