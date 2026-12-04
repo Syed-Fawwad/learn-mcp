@@ -30,11 +30,12 @@ function createServer(env: { NOTES: KVNamespace }) {
     },
     async () => {
       const result = await listNotes(env.NOTES);
+      const noteLines = result.notes.map((note) => `- ${note.id} | ${note.title}`).join("\n");
       return {
         content: [
           {
             type: "text" as const,
-            text: `Found ${result.count} note(s).`,
+            text: `Found ${result.count} note(s):\n${noteLines}`,
           },
         ],
         structuredContent: result,
@@ -60,7 +61,7 @@ function createServer(env: { NOTES: KVNamespace }) {
         content: [
           {
             type: "text" as const,
-            text: `Note: "${result.note.title}"`,
+            text: `Title: ${result.note.title}\nID: ${result.note.id}\nContent:\n${result.note.content}`,
           },
         ],
         structuredContent: result.note,
@@ -87,7 +88,7 @@ function createServer(env: { NOTES: KVNamespace }) {
         content: [
           {
             type: "text" as const,
-            text: result.message,
+            text: `Created: "${result.note.title}"\nID: ${result.note.id}\nUse get_note with this id to read it back.`,
           },
         ],
         structuredContent: result.note,
@@ -113,7 +114,7 @@ function createServer(env: { NOTES: KVNamespace }) {
         content: [
           {
             type: "text" as const,
-            text: result.message,
+            text: `Deleted note ID: ${result.id}`,
           },
         ],
         structuredContent: { id: result.id, deleted: true },

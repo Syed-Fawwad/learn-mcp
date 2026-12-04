@@ -48,6 +48,14 @@ Cloudflare Workers may run many copies of your code. If notes were stored in a W
    - **delete_note** with that ID - should remove it
    - **list_notes** again - should be empty
 
+## Important Notes on Design and KV Behavior
+
+**KV Consistency:** Workers KV is eventually consistent. A note created by `create_note` will appear in `list_notes` within a few seconds, but `get_note` by id works immediately (since you have the exact key). If `list_notes` doesn't show a newly created note, wait a few seconds and retry.
+
+**Text Block Contains Data:** Models read the TEXT part of tool results, not structuredContent. The text block carries the actual information (title, content, id, error messages) so the model can understand what happened without parsing JSON.
+
+**Annotations and Confirmations:** Hosts like Claude use `readOnlyHint: true` on read tools to show they are safe, and `destructiveHint: true` on delete to ask for user confirmation before calling the tool. The model sees these hints and respects them.
+
 ## Creating the KV Namespace
 
 Before deploying or running locally, create a KV namespace:
