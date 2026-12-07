@@ -88,26 +88,13 @@ npx wrangler deploy
 
 (Replace with your actual deployed URL after running deploy)
 
-## Tool Design Principles (Draft - Syed will rewrite)
+## Tool Design: Why Text Matters, Not Just JSON
 
-### Good Design vs Bad Design
+I return both text and structuredContent from every tool. Models read the TEXT block to understand what happened—titles, IDs, error messages. The structuredContent is for the UI. If I only sent JSON, the model would miss the point. I also validate every input with Zod (`min(1).max(100)`), never `any`. Tight schemas catch garbage early.
 
-Each tool in this server follows these principles:
+## KV Consistency and Annotations
 
-1. **Clear name**: `list_notes`, `get_note`, `create_note`, `delete_note` - the model knows exactly what each does
-2. **Rich description**: Each description says WHEN to call it, not just what it does
-3. **Tight schema**: 
-   - Only required fields (no optional unless sensible)
-   - `z.string().min(1).max(100)` limits prevent garbage input
-   - No `z.any()` - everything is validated
-4. **Structured output**: Returns both readable text AND machine-readable JSON
-5. **Friendly errors**: Returns helpful messages instead of crashing
-6. **Annotations**: `readOnlyHint` on reads, `destructiveHint` on delete so hosts ask for confirmation
-7. **Right granularity**: Four separate tools, each with one job
-
-A badly designed tool (see `src/bad-design.ts`) has a vague name, loose schema (everything optional, `z.any()`), no description, no error handling, and no output structure. Models call it wrong, waste tokens, and get garbage back.
-
-**Result**: Good design → model calls tools correctly. Bad design → model is confused and wastes context.
+Workers KV `list()` is eventually consistent—a new note may take seconds to show up. But `get(key)` by exact key is immediate. That's why `create_note` returns the note at once, and `list_notes` might lag. The model doesn't care—it just calls the tools. I use `readOnlyHint: true` on reads and `destructiveHint: true` on delete so Claude asks the user before deleting.
 
 ## Testing in Claude
 
@@ -115,7 +102,7 @@ NOT TESTED YET. After deploy, connect the server in Claude Desktop and try these
 
 ## Testing in ChatGPT
 
-NOT DONE YET (requires paid developer mode).
+ChatGPT test: not done (developer mode needs a paid plan).
 
 ## Files in This Step
 

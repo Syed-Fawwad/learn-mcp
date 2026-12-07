@@ -54,7 +54,7 @@ Tested in Claude (free plan):
 - Called `get_time` tool with timezone "Mumbai" - tool returned formatted time
 - Both tools called correctly by the model
 
-Screenshot: <filename to be added by Syed>
+Screenshots: submitted in the hackathon form.
 
 ## Testing in ChatGPT
 
@@ -62,6 +62,8 @@ ChatGPT test: NOT done yet (developer mode needs a paid plan).
 
 ## Why `createServer()` Runs on Every Request
 
-**DRAFT: Syed will rewrite in his own words.**
+Every request calls `createServer()` to build a fresh McpServer from scratch. Cloudflare may run many copies of this Worker in different places, and none of them share memory. If I stored the server in module memory, different copies would not see each other's state, and old data would rot in memory between requests. The stateless pattern means: no memory, no sessions, no bugs. Each request gets a clean server with no baggage.
 
-The code uses the stateless pattern: `export default { fetch(request, env, ctx) { return createMcpHandler(createServer)(request, env, ctx); } }`. The `createServer` function is called inside each request's handler, building a fresh `McpServer` and registering its tools every time. This means we never rely on memory between requests - each call gets a new server with no shared state or sessions. If we stored the server in module-level memory instead, different requests might share state or see stale data, breaking isolation and causing bugs.
+## Why Tool Descriptions Matter
+
+The model reads the tool description to decide when to call it, not your code. I described `get_time` as "takes a timezone like Asia/Karachi or Europe/London" and when the user said "Mumbai", the model mapped that city name to the timezone Asia/Kolkata and called the tool. Good descriptions = model calls the right tool. Bad descriptions = model guesses wrong.
