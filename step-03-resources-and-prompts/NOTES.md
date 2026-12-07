@@ -1,92 +1,144 @@
-# Step 03: Resources and Prompts - Implementation Notes
+# Step 03: Resources and Prompts
 
-## What It Does
+## What This Server Does
 
-This server extends the step-02 notes toolset by adding:
+This server extends step-02's notes toolset by demonstrating the three MCP primitives:
 
-1. **Resources**: Each note is exposed as a resource with URI `note://{id}`, containing the note's text content. Clients can discover resource URIs through the `note_resource_uris` tool and attach them to conversations.
+**Tools** (the model decides when to call them):
+- `list_notes`, `get_note`, `create_note`, `delete_note` — manage notes in KV
+- `note_resource_uris` — returns note URIs (workaround for resource discovery)
 
-2. **Prompts**: One prompt, `summarize_notes`, accepts an optional `tag` argument to filter and summarize notes matching that tag.
+**Resources** (the app or user chooses to attach them):
+- Each note is meant to be available as `note://{id}` for the user to attach
+- Currently implemented via the `note_resource_uris` tool (see limitation below)
 
-3. **Notifications**: The server sends `sendResourceListChanged()` notifications when notes are created or deleted, allowing subscribing clients to refresh their resource lists.
+**Prompts** (the user picks them from a menu):
+- `summarize_notes` — summarizes all notes or filters by optional `tag`
 
-## How to Run, Test, and Deploy
+## The Three MCP Primitives: Who Controls What
 
-### Local development
+| Primitive | Who Decides | When | Use Case |
+|-----------|------------|------|----------|
+| **Tool** | The model | At runtime based on the description and user intent | Actions, queries, decisions |
+| **Resource** | The app or user | Manually, by choosing "attach this" | Reference data, context the user wants to add |
+| **Prompt** | The user | From a menu or slash command | Reusable templates or workflows |
+
+## Why We Use Each One Here
+
+- `list_notes` is a **tool** because the model decides when to list notes
+- `create_note` is a **tool** because the model creates notes based on user intent
+- `note://{id}` is a **resource** because the user picks which notes to attach after the model suggests them
+- `summarize_notes` is a **prompt** because the user picks "summarize" from a menu (not the model)
+
+## What Works and What Is a Limitation
+
+**What Works:**
+- All 5 tools registered and functional on the live server
+- Input validation with Zod (required fields, length limits)
+- Friendly error messages (e.g., "note not found" with recovery instructions)
+- Structured content (text + JSON) in all tool responses
+- `sendResourceListChanged()` notifications sent when notes are created or deleted
+
+**What Does NOT Work (Stateless Handler Limitation):**
+- `resources/list` endpoint — not exposed by `createMcpHandler`
+- `resources/read` endpoint — not exposed by `createMcpHandler`
+- `prompts/list` endpoint — not exposed by `createMcpHandler`
+- `prompts/get` endpoint — not exposed by `createMcpHandler`
+
+**Proof:** When we tested against the local server:
+```
+curl ... -d '{"jsonrpc":"2.0","id":1,"method":"resources/list",...}'
+Response: {"code":-32601,"message":"Method not found"}
+```
+
+Even though `registerResource()` and `registerPrompt()` compile and register successfully, the stateless `createMcpHandler` from the agents package does not route these protocol methods to the handlers.
+
+## Why Stateless Servers Cannot Push Notifications
+
+The `sendResourceListChanged()` call works at the protocol level, but it only reaches clients that have an open `subscriptions/listen` stream. In a stateless server:
+- Each request creates a new McpServer instance
+- No persistent connection between requests
+- Notifications are fire-and-forget; there's no subscriber to listen on
+
+For this bootcamp step, that is fine: clients discover resources through the `note_resource_uris` tool instead of relying on notifications.
+
+## Workaround: The `note_resource_uris` Tool
+
+Since `resources/list` doesn't work, we provide a tool that returns resource URIs:
+
+```json
+{
+  "name": "note_resource_uris",
+  "description": "Get all note URIs that can be attached as resources. Each note is available at note://{id}.",
+  "uris": ["note://1796627581710-7u4a2midt", "note://1796381569605-di5l9bmzy"]
+}
+```
+
+The user can then:
+1. Call `note_resource_uris` to see available notes
+2. Manually construct or copy a `note://{id}` URI
+3. Attach it as a resource in their MCP client (if the client supports resource UI)
+
+This is not ideal, but it works within the constraints of the stateless handler.
+
+## How to Test
+
+### Local (wrangler dev)
 ```bash
-cd step-03-resources-and-prompts
-npm install
 npx wrangler dev
 ```
 
-Test locally with curl:
+Test with curl:
 ```bash
 # Create a note
 curl -X POST http://localhost:8787/mcp \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_note","arguments":{"title":"My Note","content":"Test content"}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_note","arguments":{"title":"My Note","content":"Test"}}}'
 
-# List notes
-curl -X POST http://localhost:8787/mcp \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-
-# Get resource URIs (to discover notes as resources)
-curl -X POST http://localhost:8787/mcp \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"note_resource_uris","arguments":{}}}'
+# Get resource URIs
+curl ... -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"note_resource_uris","arguments":{}}}'
 ```
 
-### Deployment
+### Live
 ```bash
 npx wrangler deploy
+# Server at: https://learn-mcp-step-03.estateflow-fawwad.workers.dev/mcp
+
+# Connect in Claude Desktop Code tab, or test with curl as above (replace localhost with live URL)
 ```
 
-The server deploys to Cloudflare Workers and is live at the URL shown in the deploy output.
+## Testing Limitations
+
+- **Resources and Prompts:** Cannot verify `resources/list`, `resources/read`, `prompts/list`, or `prompts/get` with curl because the handler doesn't expose them. Test these in Claude Desktop or ChatGPT if they support resource/prompt UI.
+- **Tools:** Fully testable and working (all 5 verified on live server)
 
 ## Design Decisions
 
-### Why note_resource_uris as a tool, not through resources/list
+1. **Kept `sendResourceListChanged()` even though it doesn't reach subscribers**: It's correct protocol-level code and may be useful if the handler is upgraded in the future.
 
-The `createMcpHandler` from the agents package does not expose `resources/list` and `resources/read` endpoints directly in this stateless pattern. Instead, we provide a tool (`note_resource_uris`) that returns note URIs as structured data. This allows the model to discover which notes can be attached as resources, and clients can then use those URIs with their native resource attachment UI.
+2. **Added `note_resource_uris` as a workaround**: This lets clients discover resources programmatically instead of relying on protocol endpoints that don't work in a stateless context.
 
-This is a workaround for the step-03 architecture. Future steps (or clients with deeper MCP support) could implement proper resource discovery.
+3. **Prompt uses optional tag filter**: The `summarize_notes` prompt accepts an optional `tag` to demonstrate how prompts can take arguments. The model can choose to filter or summarize everything.
 
-### Why sendResourceListChanged() is called but clients may not see it
+4. **Why not use Skills (from step 10) instead of Prompts?**: Skills are the modern pattern for reusable procedures. Prompts are still in the MCP spec but rarely used. We include both to show the difference: prompts are static templates the user picks; skills are tools the model calls when it needs them.
 
-The `sendResourceListChanged()` call works at the protocol level, but it only reaches clients that have an open `subscriptions/listen` stream. In Claude Desktop and claude.ai, resource notifications may not be fully visible yet. The step README notes this is fine for now - clients can discover resources through the tool or by manual MCP Inspector inspection.
+## Running Locally and Deployment
 
-### Why prompts are still included despite being less common
+```bash
+cd step-03-resources-and-prompts
 
-MCP prompts are still part of the spec and are tested by some clients. Including the `summarize_notes` prompt demonstrates the concept, even though step 10 (Skills over MCP) will show the more modern pattern for reusable procedures. Prompts are kept minimal here - just one, to avoid bloating the example.
+# Install (exact deps, no --force or --legacy-peer-deps)
+npm install
 
-### Schemas and validation
+# Local dev
+npx wrangler dev
 
-- All tool inputs are validated with Zod schemas, keeping them tight:
-  - `create_note` requires non-empty title and content
-  - `get_note` and `delete_note` require an ID
-  - `note_resource_uris` takes no arguments
-  - `summarize_notes` prompt accepts an optional tag string
+# Type check
+npx tsc --noEmit
 
-- Each resource URI follows the pattern `note://{id}`, making it predictable for clients to construct and parse.
+# Deploy
+npx wrangler deploy
+```
 
-### Tool, Resource, or Prompt? (Analysis)
-
-| Feature | Type | Why |
-|---------|------|-----|
-| list_notes | Tool | The model decides when to list notes to find one, so this is a tool. |
-| get_note | Tool | The model fetches a specific note by ID; this is a tool. |
-| create_note | Tool | The model creates a new note; this is a tool. |
-| delete_note | Tool | The model deletes a note; this is a tool. |
-| note_resource_uris | Tool | The model needs to discover which notes are available as resources; this is a tool. |
-| note://{id} | Resource | A note's text is static data the user wants to attach to the conversation; this is a resource. |
-| summarize_notes | Prompt | The user picks "summarize my notes" from a menu; this is a prompt. |
-
-**Suggestion for future steps**: Once true resource endpoints are exposed, `note_resource_uris` could be replaced with proper `resources/list` and `resources/read` handlers, and clients would discover notes automatically without calling a tool.
-
-## DRAFT: Why This Step Matters
-
-DRAFT: (Please rewrite this section explaining the design tradeoffs in this step and what the learner should understand about when to use each primitive.)
+**Live URL:** https://learn-mcp-step-03.estateflow-fawwad.workers.dev/mcp
