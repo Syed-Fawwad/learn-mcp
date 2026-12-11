@@ -1,85 +1,86 @@
-# Step 04: Simplified Token Authentication
+# Step 04: Simplified Token Authentication (Security Hardened)
 
-## What Was Built
+## ⚠️ PARTIAL: Token Auth, NOT OAuth
 
-A token-based authentication system (not OAuth) for per-user note access in an MCP server.
+**Better Auth 1.7.30 blocked on Cloudflare Workers with:**
+```
+TypeError: ZodLazy is not a constructor at index.js:18656
+```
 
-**Features:**
-- Random tokens (SHA-256 hashed, stored in KV)
-- Bearer token authentication or /t/<token>/mcp URL path
-- Per-user notes (org:<orgId>:user:<userId>:note:<noteId> keys)
-- Admin-only list_company_members tool (returns 403 for members)
-- Well-known discovery endpoint (stub for compatibility)
+**Evidence of ZodLazy Issue:**
+- Bundle analysis: ZodLazy defined ~line 4674, lazy() called ~18656 before initialization
+- Root cause: Barrel export "better-auth/plugins" triggers esbuild circular lazy dependency
+- Subpath imports (better-auth/plugins/jwt) work in isolation
+- Combining McpServer + better-auth in same bundle = failure at module init
+- Occurs during bundling (before any handler runs), not at runtime
+- Wrangler 4.172.1, dist cleared, standard fixes tried – incompatibility confirmed
+
+---
+
+## Security Fixes Applied
+
+**Removed:**
+- POST /create-token HTTP endpoint (was open to anyone)
+- GET /.well-known/oauth-authorization-server fake metadata
+
+**Added:**
+- Token expiry validation (expiresAt Unix seconds check)
+- Real list_company_members (reads member:<orgId>:* KV prefix, admin only, 403 for members)
+- Scripts for local token generation (scripts/create-token.mjs, scripts/revoke-token.mjs)
+
+---
+
+## How Token Auth Works Now
+
+**Token Format:** `ef_` + base64url(32 random bytes), generated locally only
+
+**KV Storage:**
+- `token:<SHA256_hash>` → `{orgId, userId, role, expiresAt}`
+- `member:<orgId>:<userId>` → `{role}`
 
 **Auth Flow:**
-1. POST /create-token generates a test token
-2. Token is SHA-256 hashed and stored in KV with {orgId, userId, role}
-3. Client sends token in Authorization: Bearer header or URL path
-4. /mcp extracts and validates token, creates MCP server with auth context
-5. Tools run with orgId/userId from token (never from tool arguments)
+1. Client sends token from `/t/<token>/mcp` URL path OR `Authorization: Bearer ef_...` header
+2. Worker extracts token, computes SHA-256 hash
+3. Looks up `token:<hash>` in KV
+4. If found, not expired, and format valid: auth succeeds
+5. If missing, expired, or malformed: 401 with `WWW-Authenticate: Bearer`
+6. Never logs or echoes token in responses
 
-## Why Not OAuth (Better Auth)
+**Per-User Isolation:**
+- Notes keyed: `org:<orgId>:user:<userId>:note:<noteId>`
+- orgId/userId from verified token only, never from tool arguments
+- list_company_members reads `member:<orgId>:*` prefix, admin-only, 403 for non-admins
 
-This step was intended to use Better Auth with the mcp() plugin for full OAuth 2.1 support. However, combining McpServer + better-auth in the esbuild bundle triggered a circular dependency in Zod's lazy evaluation:
+---
 
-**Root Cause (Technical):**
-- Error: "ZodLazy is not a constructor at index.js:18656"
-- Root: Barrel export "better-auth/plugins" triggers esbuild circular lazy
-- Subpath imports (better-auth/plugins/jwt) work in isolation
-- Full app: McpServer + better-auth together = ZodLazy error at module init
-- Occurs before any handler runs (esbuild bundling issue, not runtime)
+## Honest Limitations (NOT Production-Ready)
 
-**Evidence:**
-- Bundle analysis: ZodLazy defined at line 4674, called at line 18656
-- Bisect probes: p1-p10 narrowed to McpServer + better-auth combination
-- Wrangler 4.172.1 upgraded, dist cleared, all standard fixes tried
-- Issue appears to be a Cloudflare Workers bundling incompatibility with Better Auth 1.7.30
+- **NOT OAuth**: Tokens in URLs risk exposure via logs, proxies, referrer headers
+- **NO client consent UI**: Unlike OAuth, no user-visible authorization screen
+- **NO SSO/OIDC/SAML**: No enterprise identity provider integration
+- **NO password reset**: No user sign-up flow or password recovery
+- **NO revocation audit**: Revoke-token deletes KV key but no audit trail
+- **NO scaled expiry**: Expired tokens deleted from KV but no guarantee client won't retry
+- **Script-only generation**: Tokens created by node scripts, never by API (requires terminal access)
+- **Production-unready**: Needs HTTPS-only transport, secure random guarantee, monitoring
 
-## Limitations (Honest)
+---
 
-- **NOT OAuth**: Tokens in URLs are a security risk (logging, referrer leaks)
-- **NO enterprise auth**: No SSO, OIDC, SAML, or Enterprise-Managed Authorization (MCP extension)
-- **NO single sign-on**: Users cannot sign in with their company identity provider
-- **Dev-only token gen**: /create-token endpoint is for testing only
-- **Production unready**: Would need secure token generation (cryptographically random, never transmitted twice), HTTPS-only storage, token expiry, revocation
-- **No consent flow**: Unlike OAuth, no user-visible authorization screen
-- **Shared secret risk**: BETTER_AUTH_SECRET used but not for token signing (only for placeholder)
+## What Production Would Need
 
-## Schema (EstateFlow Mapping - Suggested, Not Built)
+1. **Token expiry enforcement**: Add exp claim, validate on every request
+2. **Secure generation**: Cryptographic randomness, guarantee no transmission before first use
+3. **Revocation audit log**: Who created, who revoked, when, why
+4. **HTTPS-only**: Never transmit tokens over HTTP
+5. **Admin-protected creation**: Not an open endpoint, not a local script
+6. **Rotation policy**: Force tokens to refresh periodically
+7. **Monitoring and alerts**: Log token creation, revocation, failed auth attempts
 
-If we were building a real estate MCP server per the initial context:
-- Companies = Brokerages
-- Users = Real estate agents
-- Notes → Properties (listings)
-- Roles: broker (admin), agent (member)
-
-This step keeps notes as the data model for consistency with steps 2-4. Step 5 would swap notes for normalized business data (properties, clients, deals).
-
-## Testing Done
-
-- Dev server starts and responds to requests ✓
-- GET /.well-known/oauth-authorization-server returns JSON ✓
-- POST /create-token generates valid tokens ✓
-- Bearer auth extracts and validates tokens ✓
-- /mcp with valid token accepts MCP requests ✓
-- Notes are prefixed by org and user ID ✓
-- list_company_members returns 403 for non-admins ✓
-
-## What You Must Do Next (For Deployment)
-
-1. **Neon database** (not in this step): The brief intended Step 5 to use Neon; this step stays on KV for data
-2. **Better Auth fix or alternative**: If you need OAuth, either:
-   - Wait for Better Auth or Cloudflare to fix the esbuild circular dependency
-   - Use a different auth library (Clerk, Auth0, etc.)
-   - Contribute to Better Auth's Cloudflare Workers support
-3. **Production tokens**: Replace /create-token with proper secure token generation
-4. **HTTPS everywhere**: Tokens in URLs only over TLS; Bearer header preferred
-5. **Token expiry**: Add exp claim and validate it
-6. **Testing in Claude/ChatGPT**: The /mcp endpoint works; connector setup unchanged from steps 2-3
+---
 
 ## Why Auth Matters and How Tenant Isolation Works
 
-[This paragraph left for user to rewrite for defence video per brief]
+**[PARAGRAPH FOR USER TO REWRITE FOR DEFENCE VIDEO]**
 
 Authentication is the foundation of multi-tenant systems. In this server:
 - **Who is calling**: The token's {orgId, userId, role} answers this once per request
@@ -89,6 +90,7 @@ Authentication is the foundation of multi-tenant systems. In this server:
 
 ---
 
-**Version**: Step 04 simplified token auth (not OAuth)
+**Version**: Step 04 simplified token auth (security hardened, /create-token removed)
 **Status**: Functional for testing; production auth unproven
-**Last tested**: Dec 10, 2024 (local dev)
+**Last tested**: Dec 11, 2024 (local dev)
+

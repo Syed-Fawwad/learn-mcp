@@ -52,10 +52,25 @@ async function hashToken(token: string): Promise<string> {
 }
 
 // Look up token in KV (key: sha256(token))
+// Validates: format, existence, and expiry
 async function getTokenAuth(kv: KVNamespace, token: string): Promise<AuthContext | null> {
+  // Validate format: must start with ef_
+  if (!token.startsWith("ef_")) {
+    return null;
+  }
+
   const hash = await hashToken(token);
   const record = (await kv.get(`token:${hash}`, "json")) as any;
-  if (!record) return null;
+
+  if (!record) {
+    return null;
+  }
+
+  // Check expiry (expiresAt is Unix timestamp in seconds)
+  if (record.expiresAt && record.expiresAt < Math.floor(Date.now() / 1000)) {
+    return null; // token expired
+  }
+
   return { token, ...record };
 }
 
@@ -227,7 +242,7 @@ function createServer(authInfo: AuthContext, kv: KVNamespace) {
     }
   );
 
-  // list_company_members: admin only
+  // list_company_members: admin only, real list from KV
   server.registerTool(
     "list_company_members",
     {
@@ -248,10 +263,36 @@ function createServer(authInfo: AuthContext, kv: KVNamespace) {
         };
       }
 
-      return {
-        content: [{ type: "text", text: "Members listed (stub)" }],
-        structuredContent: { members: [{ userId: authInfo.userId, role: authInfo.role }] },
-      };
+      try {
+        // List all members in this org: member:<orgId>:*
+        const prefix = `member:${authInfo.orgId}:`;
+        const list = await kv.list({ prefix });
+        const members: any[] = [];
+
+        for (const item of list.keys) {
+          const memberRecord = await kv.get(item.name, "json");
+          if (memberRecord) {
+            // Extract userId from key member:<orgId>:<userId>
+            const userId = item.name.substring(prefix.length);
+            members.push({ userId, ...memberRecord });
+          }
+        }
+
+        return {
+          content: [{ type: "text", text: `Found ${members.length} members in ${authInfo.orgId}` }],
+          structuredContent: { members, count: members.length },
+        };
+      } catch (err) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+          isError: true,
+        };
+      }
     }
   );
 
@@ -294,45 +335,9 @@ export default {
       return handler(request, env, ctx);
     }
 
-    // GET /.well-known/oauth-authorization-server (stub for compatibility)
-    if (url.pathname === "/.well-known/oauth-authorization-server") {
-      return new Response(
-        JSON.stringify({
-          issuer: "https://learn-mcp-step-04.estateflow-fawwad.workers.dev",
-          token_endpoint: "https://learn-mcp-step-04.estateflow-fawwad.workers.dev/token",
-        }),
-        {
-          headers: { "Content-Type": "application/json" },
-        }
-      );
-    }
-
-    // POST /create-token (admin only - for testing)
-    if (url.pathname === "/create-token" && request.method === "POST") {
-      try {
-        const body = (await request.json()) as any;
-        const token = `test_${Math.random().toString(36).substr(2, 32)}`;
-        const hash = await hashToken(token);
-
-        await env.NOTES.put(
-          `token:${hash}`,
-          JSON.stringify({
-            orgId: body.orgId || "org-test-1",
-            userId: body.userId || "user-test-1",
-            role: body.role || "member",
-          })
-        );
-
-        return new Response(JSON.stringify({ token }), {
-          headers: { "Content-Type": "application/json" },
-        });
-      } catch (err) {
-        return new Response("Error creating token", { status: 400 });
-      }
-    }
-
     return new Response("Not Found", { status: 404 });
   },
 };
+
 
 
