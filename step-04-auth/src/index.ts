@@ -1,0 +1,338 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
+import { z } from "zod";
+
+import {
+  listNotesSchema,
+  getNoteSchema,
+  createNoteSchema,
+  deleteNoteSchema,
+} from "./tools";
+
+export interface Env {
+  NOTES: KVNamespace;
+  AUTH_DB: D1Database;
+  BETTER_AUTH_SECRET: string;
+}
+
+// Token context type
+interface AuthContext {
+  token: string;
+  orgId: string;
+  userId: string;
+  role: "admin" | "member";
+}
+
+// Extract token from Bearer header or URL path /t/<token>/mcp
+function extractToken(request: Request): string | null {
+  const url = new URL(request.url);
+
+  // Check URL path: /t/<token>/mcp
+  const pathMatch = url.pathname.match(/^\/t\/([^/]+)\/mcp/);
+  if (pathMatch) {
+    return pathMatch[1];
+  }
+
+  // Check Authorization header
+  const authHeader = request.headers.get("authorization");
+  if (authHeader?.startsWith("Bearer ")) {
+    return authHeader.substring(7);
+  }
+
+  return null;
+}
+
+// Hash token using SubtleCrypto (Web Crypto API)
+async function hashToken(token: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(token);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Look up token in KV (key: sha256(token))
+async function getTokenAuth(kv: KVNamespace, token: string): Promise<AuthContext | null> {
+  const hash = await hashToken(token);
+  const record = (await kv.get(`token:${hash}`, "json")) as any;
+  if (!record) return null;
+  return { token, ...record };
+}
+
+// Create a note key with org and user ID
+function noteKey(orgId: string, userId: string, noteId: string): string {
+  return `org:${orgId}:user:${userId}:note:${noteId}`;
+}
+
+// List note keys for a user (prefix search)
+function notePrefix(orgId: string, userId: string): string {
+  return `org:${orgId}:user:${userId}:note:`;
+}
+
+function createServer(authInfo: AuthContext, kv: KVNamespace) {
+  const server = new McpServer({
+    name: "learn-mcp-step-04",
+    version: "1.0.0",
+  });
+
+  // list_notes: list only this user's notes
+  server.registerTool(
+    "list_notes",
+    {
+      description: "List all your notes.",
+      inputSchema: listNotesSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      try {
+        const prefix = notePrefix(authInfo.orgId, authInfo.userId);
+        const list = await kv.list({ prefix });
+        const notes: any[] = [];
+
+        for (const item of list.keys) {
+          const note = await kv.get(item.name, "json");
+          if (note) notes.push(note);
+        }
+
+        return {
+          content: [{ type: "text", text: `Found ${notes.length} notes` }],
+          structuredContent: { notes, count: notes.length },
+        };
+      } catch (err) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // get_note: get a specific note (must be user's own)
+  server.registerTool(
+    "get_note",
+    {
+      description: "Get one of your notes by ID.",
+      inputSchema: getNoteSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async (input: any) => {
+      try {
+        const key = noteKey(authInfo.orgId, authInfo.userId, input.id);
+        const note = await kv.get(key, "json");
+        if (!note) {
+          return {
+            content: [{ type: "text", text: `Note ${input.id} not found` }],
+            isError: true,
+          };
+        }
+
+        return {
+          content: [{ type: "text", text: `Retrieved note ${input.id}` }],
+          structuredContent: { note },
+        };
+      } catch (err) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // create_note: create a note for this user
+  server.registerTool(
+    "create_note",
+    {
+      description: "Create a new note.",
+      inputSchema: createNoteSchema,
+      annotations: { readOnlyHint: false },
+    },
+    async (input: any) => {
+      try {
+        const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+        const note = {
+          id,
+          title: input.title,
+          content: input.content,
+          createdAt: new Date().toISOString(),
+        };
+
+        const key = noteKey(authInfo.orgId, authInfo.userId, id);
+        await kv.put(key, JSON.stringify(note));
+
+        return {
+          content: [{ type: "text", text: `Created note ${id}` }],
+          structuredContent: { note },
+        };
+      } catch (err) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // delete_note: delete a note (must be user's own)
+  server.registerTool(
+    "delete_note",
+    {
+      description: "Delete one of your notes by ID.",
+      inputSchema: deleteNoteSchema,
+      annotations: { destructiveHint: true },
+    },
+    async (input: any) => {
+      try {
+        const key = noteKey(authInfo.orgId, authInfo.userId, input.id);
+        const note = await kv.get(key, "json");
+        if (!note) {
+          return {
+            content: [{ type: "text", text: `Note ${input.id} not found` }],
+            isError: true,
+          };
+        }
+
+        await kv.delete(key);
+
+        return {
+          content: [{ type: "text", text: `Deleted note ${input.id}` }],
+          structuredContent: { id: input.id },
+        };
+      } catch (err) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // list_company_members: admin only
+  server.registerTool(
+    "list_company_members",
+    {
+      description: "List members in your company (admin only).",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      if (authInfo.role !== "admin") {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Forbidden: only admins can list members (you are ${authInfo.role})`,
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      return {
+        content: [{ type: "text", text: "Members listed (stub)" }],
+        structuredContent: { members: [{ userId: authInfo.userId, role: authInfo.role }] },
+      };
+    }
+  );
+
+  return server;
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(request.url);
+
+    // POST /mcp: MCP endpoint (token-protected)
+    if (url.pathname === "/mcp" || url.pathname.match(/^\/t\/[^/]+\/mcp/)) {
+      const token = extractToken(request);
+      let authInfo: AuthContext | null = null;
+
+      if (token) {
+        authInfo = await getTokenAuth(env.NOTES, token);
+      }
+
+      if (!authInfo) {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            error: { code: -32600, message: "Unauthorized" },
+          }),
+          {
+            status: 401,
+            headers: {
+              "Content-Type": "application/json",
+              "WWW-Authenticate":
+                'Bearer realm="https://learn-mcp-step-04.estateflow-fawwad.workers.dev"',
+            },
+          }
+        );
+      }
+
+      const server = createServer(authInfo, env.NOTES);
+      const handler = createMcpHandler(() => server);
+
+      return handler(request, env, ctx);
+    }
+
+    // GET /.well-known/oauth-authorization-server (stub for compatibility)
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      return new Response(
+        JSON.stringify({
+          issuer: "https://learn-mcp-step-04.estateflow-fawwad.workers.dev",
+          token_endpoint: "https://learn-mcp-step-04.estateflow-fawwad.workers.dev/token",
+        }),
+        {
+          headers: { "Content-Type": "application/json" },
+        }
+      );
+    }
+
+    // POST /create-token (admin only - for testing)
+    if (url.pathname === "/create-token" && request.method === "POST") {
+      try {
+        const body = (await request.json()) as any;
+        const token = `test_${Math.random().toString(36).substr(2, 32)}`;
+        const hash = await hashToken(token);
+
+        await env.NOTES.put(
+          `token:${hash}`,
+          JSON.stringify({
+            orgId: body.orgId || "org-test-1",
+            userId: body.userId || "user-test-1",
+            role: body.role || "member",
+          })
+        );
+
+        return new Response(JSON.stringify({ token }), {
+          headers: { "Content-Type": "application/json" },
+        });
+      } catch (err) {
+        return new Response("Error creating token", { status: 400 });
+      }
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};
+
+

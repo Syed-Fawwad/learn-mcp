@@ -1,0 +1,8 @@
+# Step 04 Development Environment Variables
+# Copy this file to .dev.vars and fill in real values (never commit .dev.vars)
+
+# Better Auth secret (random 32+ bytes, never shared)
+BETTER_AUTH_SECRET=your-secret-key-here-min-32-bytes
+
+# Note: .dev.vars is .gitignored and never committed
+# For production, use: npx wrangler secret put BETTER_AUTH_SECRET
