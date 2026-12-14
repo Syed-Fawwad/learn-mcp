@@ -109,8 +109,16 @@ function createServer(authInfo: AuthContext, kv: KVNamespace) {
           if (note) notes.push(note);
         }
 
+        const textLines = [`Found ${notes.length} note(s):`];
+        const displayed = Math.min(notes.length, 50);
+        for (let i = 0; i < displayed; i++) {
+          textLines.push(`- ${notes[i].id} | ${notes[i].title}`);
+        }
+        if (notes.length > 50) {
+          textLines.push(`and ${notes.length - 50} more`);
+        }
         return {
-          content: [{ type: "text", text: `Found ${notes.length} notes` }],
+          content: [{ type: "text", text: textLines.join("\n") }],
           structuredContent: { notes, count: notes.length },
         };
       } catch (err) {
@@ -138,7 +146,7 @@ function createServer(authInfo: AuthContext, kv: KVNamespace) {
     async (input: any) => {
       try {
         const key = noteKey(authInfo.orgId, authInfo.userId, input.id);
-        const note = await kv.get(key, "json");
+        const note = (await kv.get(key, "json")) as any; // Note shape controlled by create_note
         if (!note) {
           return {
             content: [{ type: "text", text: `Note ${input.id} not found` }],
@@ -147,7 +155,12 @@ function createServer(authInfo: AuthContext, kv: KVNamespace) {
         }
 
         return {
-          content: [{ type: "text", text: `Retrieved note ${input.id}` }],
+          content: [
+            {
+              type: "text",
+              text: `Title: ${note.title}\nID: ${note.id}\nContent:\n${note.content}`,
+            },
+          ],
           structuredContent: { note },
         };
       } catch (err) {
@@ -186,7 +199,12 @@ function createServer(authInfo: AuthContext, kv: KVNamespace) {
         await kv.put(key, JSON.stringify(note));
 
         return {
-          content: [{ type: "text", text: `Created note ${id}` }],
+          content: [
+            {
+              type: "text",
+              text: `Created: ${note.title}\nID: ${id}\nUse get_note with this id to read it back.`,
+            },
+          ],
           structuredContent: { note },
         };
       } catch (err) {
@@ -225,7 +243,7 @@ function createServer(authInfo: AuthContext, kv: KVNamespace) {
         await kv.delete(key);
 
         return {
-          content: [{ type: "text", text: `Deleted note ${input.id}` }],
+          content: [{ type: "text", text: `Deleted: ${input.id}` }],
           structuredContent: { id: input.id },
         };
       } catch (err) {
@@ -278,8 +296,12 @@ function createServer(authInfo: AuthContext, kv: KVNamespace) {
           }
         }
 
+        const textLines = [`Company: ${authInfo.orgId}, ${members.length} member(s):`];
+        for (const member of members) {
+          textLines.push(`- ${member.userId} | ${member.role}`);
+        }
         return {
-          content: [{ type: "text", text: `Found ${members.length} members in ${authInfo.orgId}` }],
+          content: [{ type: "text", text: textLines.join("\n") }],
           structuredContent: { members, count: members.length },
         };
       } catch (err) {

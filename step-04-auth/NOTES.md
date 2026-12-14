@@ -111,6 +111,12 @@ const handler = createMcpHandler(() => server, { route: "/mcp" });
 
 ---
 
+## Why Text Block Carries the Data
+
+The model reads only the `text` field in tool responses, not `structuredContent`. Every tool now puts its key data in the text block: list_notes shows note titles and IDs, get_note shows full content, list_company_members shows member names and roles. This is why Step 2 and later steps always do this—the model cannot access structuredContent.
+
+---
+
 ## Version**: Step 04 simplified token auth (security hardened, /create-token removed)
 **Status**: Functional for testing; production auth unproven
 **Last tested**: Dec 11, 2024 (local dev)
