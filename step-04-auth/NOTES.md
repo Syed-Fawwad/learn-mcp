@@ -90,7 +90,28 @@ Authentication is the foundation of multi-tenant systems. In this server:
 
 ---
 
-**Version**: Step 04 simplified token auth (security hardened, /create-token removed)
+## Routing Fix: Token-in-URL Path
+
+**Bug:** POST /t/<token>/mcp returned plain-text 404, so Claude's custom connector (which cannot send Authorization header) could not reach the MCP server.
+
+**Root Cause:** `createMcpHandler(() => server)` did not know the handler was mounted at `/mcp`. After rewriting the request pathname to `/mcp` (line 319-320), the handler still expected the original path.
+
+**Fix:** Added `route: "/mcp"` to createMcpHandler options:
+```typescript
+const handler = createMcpHandler(() => server, { route: "/mcp" });
+```
+
+**Result:** Both auth paths now work:
+- `/t/<token>/mcp` → 200 tools/list (token extracted from URL)
+- `/mcp` with `Authorization: Bearer ef_...` → 200 tools/list (token from header)
+- Bad or expired token → 401 JSON with WWW-Authenticate header
+- Other paths → 404
+
+**Tested:** Dev and live worker, cross-org isolation, role-based access, all pass ✓
+
+---
+
+## Version**: Step 04 simplified token auth (security hardened, /create-token removed)
 **Status**: Functional for testing; production auth unproven
 **Last tested**: Dec 11, 2024 (local dev)
 

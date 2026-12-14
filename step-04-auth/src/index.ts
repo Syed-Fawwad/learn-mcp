@@ -304,8 +304,25 @@ export default {
     const url = new URL(request.url);
 
     // POST /mcp: MCP endpoint (token-protected)
-    if (url.pathname === "/mcp" || url.pathname.match(/^\/t\/[^/]+\/mcp/)) {
-      const token = extractToken(request);
+    // Match /t/<token>/mcp or /mcp directly
+    const tokenMatch = url.pathname.match(/^\/t\/([A-Za-z0-9_-]{20,100})\/mcp\/?$/);
+    const isMcpPath = url.pathname === "/mcp" || url.pathname === "/mcp/";
+
+    if (tokenMatch || isMcpPath) {
+      let token: string | null = null;
+
+      if (tokenMatch) {
+        // Token from URL path: /t/<token>/mcp
+        token = tokenMatch[1];
+        // Rewrite request to /mcp
+        const newUrl = new URL(request.url);
+        newUrl.pathname = "/mcp";
+        request = new Request(newUrl, request);
+      } else {
+        // Token from Authorization: Bearer header on /mcp
+        token = extractToken(request);
+      }
+
       let authInfo: AuthContext | null = null;
 
       if (token) {
@@ -330,7 +347,7 @@ export default {
       }
 
       const server = createServer(authInfo, env.NOTES);
-      const handler = createMcpHandler(() => server);
+      const handler = createMcpHandler(() => server, { route: "/mcp" });
 
       return handler(request, env, ctx);
     }
