@@ -1,0 +1,28 @@
+{
+  "name": "step-05-relational-databases",
+  "version": "1.0.0",
+  "description": "MCP server with Neon Postgres and normalized schema",
+  "main": "index.js",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "migrate": "node scripts/migrate.mjs",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "dotenv": "^16.4.5",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.172.1"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@neondatabase/serverless": "^0.9.4",
+    "agents": "^0.34.1",
+    "zod": "^4.6.7"
+  }
+}
